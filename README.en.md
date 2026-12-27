@@ -1,4 +1,4 @@
-## Automate Douyin (TikTok China) Creator Platform via CDP — fully automated video & image-text publishing.
+## Publish and schedule videos and image-text posts on Douyin through MCP.
 
 <p align="center">
   <a href="https://github.com/yuanmomoya/douyin-upload-mcp-skill/">
@@ -26,195 +26,235 @@
   <img src="./markdown/example.png" alt="Douyin auto-publishing example" width="100%">
 </p>
 
-<p align="center"><em>▲ Fully automated video and image-text publishing via MCP tools</em></p>
+<p align="center"><em>▲ Video and image-text publishing via MCP tools</em></p>
 
 <br>
 
 # douyin-upload-mcp-skill
 
-A CDP-based (Chrome DevTools Protocol) automation service for Douyin's Creator Platform, exposing tools via the MCP protocol for fully automated video and image-text publishing.
+Control Douyin's Creator Platform through MCP: upload media, fill titles and descriptions, schedule posts, and inspect submission results. A local Daemon manages browser connections and lifecycle.
 
-## Features
+This repository is a fork of [WJZ-P/douyin-upload-mcp-skill](https://github.com/WJZ-P/douyin-upload-mcp-skill) and retains the original [AGPL-3.0 license](LICENSE). It adds scheduling verification, editor compatibility fixes, and a reusable workflow developed during batch uploads.
 
-- **Video Publishing**: Upload video → wait for transcoding → AI cover recommendation → fill title/description → publish
-- **Image-Text Publishing**: Upload multiple images → fill title/description → auto-select music → publish
-- **Scheduled Publishing**: Schedule videos or image-text posts in Shanghai time, with pre-submit checks and verification in content management
-- **Login Management**: QR code scan → SMS verification → code input, fully automated multi-step flow
-- **Browser Hosting**: Standalone Daemon process manages Chrome lifecycle, auto-destroys after 30 minutes of inactivity
+## Improvements in this fork
+
+- **Scheduling**: Videos and image-text posts accept `scheduleAt`, with checks for the requested time, scheduled mode, and upload state before submission.
+- **Platform verification**: Scheduled submissions require a unique matching title, the requested time, and a pending/review state. Verification handles both observed card layouts and zero-padded dates.
+- **Mac input support**: Titles and times use native input selection. Descriptions use Meta+A on macOS and Control+A on other local platforms.
+- **Editor readback**: Descriptions are entered paragraph by paragraph; topic-only lines are committed individually. Failed clearing or mismatched content stops the publishing flow.
+- **Task tabs**: `DOUYIN_WORKSPACE_TAB` separates task tabs to reduce interference from manual navigation.
+- **Batch guidance**: The [video upload workflow (Chinese)](docs/UPLOAD_WORKFLOW.md) covers copywriting, scheduling, duplicate checks, recovery, and final verification.
+
+## Capabilities and boundaries
+
+| Scenario | Current behavior |
+|---|---|
+| Video publishing | Single-file upload, recommended cover, title and description, immediate or scheduled submission |
+| Image-text publishing | Upload images in the supplied order, immediately or on a schedule; the scheduled path does not add music automatically |
+| Login | Detect and advance login stages; the user scans the QR code and supplies any required SMS code |
+| Prepare an editor | JavaScript-only video `draftOnly` or image-text `prepareOnly`; no publishing submission |
+| Batch uploads | Callers orchestrate single-post APIs serially and maintain manifests, schedules, duplicate checks, and progress |
+| Pending-post verification | `verifyScheduled()` inspects currently loaded management cards; callers handle pagination and scrolling |
+
+A successful scheduled submission means the platform accepted the task, which may still be under review. Review decisions, actual publication, and quotas are controlled by Douyin. Preparing an editor does not establish an independent cloud draft.
 
 ## Quick Start
 
-### 1. Install Dependencies
+### 1. Clone and install
+
+Prepare Node.js, npm, and a local Chrome, Edge, or Chromium installation. If using nvm, select your Node version in the terminal before installing dependencies.
 
 ```bash
-npm install
+git clone https://github.com/yuanmomoya/douyin-upload-mcp-skill.git
+cd douyin-upload-mcp-skill
+node --version
+npm ci
+npm test
 ```
 
-### 2. Use as MCP Service (Recommended)
+`npm ci` installs from the lockfile. `npm test` runs local regression tests without uploading or publishing real posts.
 
-Add to your MCP client configuration:
+### 2. Configure your MCP client
+
+Replace the project path in your MCP client configuration:
 
 ```json
 {
   "mcpServers": {
     "douyin": {
       "command": "node",
-      "args": ["<absolute-path-to-project>/src/mcp-server.js"]
+      "args": ["<absolute-project-path>/src/mcp-server.js"]
     }
   }
 }
 ```
 
-Or start manually:
+If a desktop client cannot find nvm's `node`, run `command -v node` in your terminal and use that executable's absolute path as `command`. Update the path after removing or replacing that Node version.
 
-```bash
-npm run mcp
+`npm run mcp` starts a stdio MCP server, normally launched by the client. It is not an HTTP website and does not start a publishing task.
+
+For agents supporting skills, load [SKILL.md](SKILL.md) and follow its MCP-first, script-fallback workflow. Skill installation locations depend on the client configuration.
+
+### 3. Log in and confirm the account
+
+Call `douyin_check_login` and follow the returned stage:
+
+| Stage | Next action |
+|---|---|
+| `qrcode` | Scan the returned QR code with the Douyin app |
+| `sms_verification` | The tool attempts to request an SMS code; inspect its message |
+| `sms_code_input` | Supply the received code in another call using `smsCode` |
+| `sms_code_submitted` | Check the login result again after a short wait |
+| `logged_in` | Confirm the actual account and management page before publishing |
+
+The number of calls depends on the existing session and platform checks. If the returned status conflicts with the visible page, investigate before uploading.
+
+### 4. Publish a video
+
+Call `douyin_publish_video`. This example schedules a post; replace the date with a valid future time at execution:
+
+```json
+{
+  "filePath": "/absolute/path/001-watermarked.mp4",
+  "title": "001｜Episode topic",
+  "description": "Episode topic\nSeries name · Episode 001.\nThis episode covers…\n#SeriesTopic #EpisodeTopic",
+  "scheduleAt": "2027-01-01T19:00:00+08:00",
+  "timeout": 600000
+}
 ```
 
-### 3. Run Demo Tests
+Omit `scheduleAt` to publish immediately. This performs a publishing action, not just an upload. `timeout` is the video upload wait limit in milliseconds.
+
+## Scheduling rules and results
+
+The current implementation requires an explicit `+08:00` offset, whole minutes, a time between two hours and fourteen days after submission, and a nonempty `title` for verification. Check the actual platform limits and allow for upload time when choosing a slot.
+
+The sequence is: finish uploading → fill and read back content → select scheduled mode and read back the time → check mode and upload state → click publish once → verify the management record.
+
+The following fields belong to the JavaScript API result. MCP tools convert results into text messages and do not necessarily expose every field unchanged.
+
+| Result | Meaning and next action |
+|---|---|
+| `ok: true, status: scheduled` | A matching pending/review record and the requested time were found; `published` is `false` |
+| `status: submission_requires_verification` | The expected management page was not reached after submission; inspect existing posts before retrying |
+| `status: schedule_unverified` | Loaded records do not satisfy the unique-title, time, and state checks; investigate |
+| Exception or `ok: false` | Save the error and page evidence; if submission may have happened, check whether a post exists |
+
+`verifyScheduled()` does not traverse the full list or compare the entire description. Batch callers must load relevant records and additionally check descriptions, topics, and post identity. Its rules apply to pending posts, not to confirming publication after the scheduled time.
+
+Immediate publishing retains the original page-feedback logic rather than the scheduled path's title/time verification. Inspect management records separately when confirmation of actual publication is needed.
+
+## Batch uploads and recovery
+
+See the [full workflow (Chinese)](docs/UPLOAD_WORKFLOW.md). This package provides single-post APIs; callers handle batch scheduling and persistence.
+
+1. Compare media files, historical manifests, and platform records to identify pending work. Include series and post identity in duplicate checks.
+2. Prepare titles, descriptions, relevant topics, and explicit calendar timestamps.
+3. Persist a manifest with `pending`, `in_progress`, `scheduled`, or `requires_verification` states.
+4. Upload serially, verifying each post before proceeding. Inspect uncertain results before another submission.
+5. Record unsubmitted items when quotas or scheduling-window limits intervene; validate timestamps again before resuming.
+6. Refresh management records and verify count, uniqueness, complete content, topics, and times. Save the results and a batch report.
+
+Store local logs, screenshots, and personal manifests under the git-ignored `batches/<batch-name>/` directory. Accepted scheduled posts do not require the local computer to remain running. Items saved only in a local plan still need to be uploaded.
+
+## MCP tools
+
+| Tool | Purpose | Parameters |
+|---|---|---|
+| `douyin_publish_video` | Publish or schedule a video | Required `filePath`; optional `title`, `description`, `timeout`, `scheduleAt` |
+| `douyin_publish_imagetext` | Publish or schedule image-text | Required `filePaths`; optional `title`, `description`, `scheduleAt` |
+| `douyin_check_login` | Check and advance login | Optional `smsCode` |
+| `douyin_probe` | Inspect page elements | None |
+| `douyin_screenshot` | Save a page screenshot | None |
+| `douyin_navigate_to` | Navigate to a Douyin page | `url`, optional `timeout` |
+| `douyin_reload_page` | Reload the page | Optional `timeout` |
+| `douyin_browser_info` | Get managed browser connection information | None |
+
+Although `title` is optional in the MCP schema, scheduling requires it at runtime. Image-text `filePaths` retain their supplied order; sort them before calling if needed.
+
+## JavaScript API and demos
+
+`src/index.js` exports `createDouyinSession()` and `disconnect()`. A session provides `ops` and `page`. Check login before calling `ops.publishVideo()` or `ops.publishImageText()`.
+
+| Intent | JavaScript call |
+|---|---|
+| Scheduled video | `ops.publishVideo(filePath, { title, description, scheduleAt })` |
+| Scheduled image-text | `ops.publishImageText(filePaths, { title, description, scheduleAt })` |
+| Stop at the video editor | `ops.publishVideo(filePath, { title, description, draftOnly: true })` |
+| Stop at the image-text editor | `ops.publishImageText(filePaths, { title, description, prepareOnly: true })` |
+
+Preparation flags are JavaScript API options, not MCP publishing parameters, and cannot be combined with `scheduleAt`. The web editor's temporary save was observed to use a single browser cache slot; subsequent uploads may overwrite it. Editor caches do not establish multiple independent cloud drafts.
+
+For staged operations, import `setSchedule`, `submitScheduled`, and `verifyScheduled` from `src/schedule.js` and reuse the existing session. Callers must verify the full description before invoking the standalone submission helper.
+
+The demos **perform real immediate publishing**. Before running them, replace the media paths, titles, descriptions, and any needed SMS code at the top of each script. Do not use their example image paths unchanged. Use `npm test` to validate the installation without publishing.
 
 ```bash
-# Video publishing
 node src/demo.js
-
-# Image-text publishing
 node src/demo-imagetext.js
 ```
 
-## MCP Tools
+## Configuration
 
-For reusable batch planning, copywriting, duplicate checks, recovery, and final verification, see the [video upload workflow (Chinese)](docs/UPLOAD_WORKFLOW.md). The package provides single-post APIs; callers orchestrate batches and persist their progress. Keep local manifests, logs, and screenshots under the git-ignored `batches/` directory.
+Priority: `process.env` > `.env.development` > `.env` > code defaults.
 
-Title entry uses native selection. Description entry clears the editor with the platform shortcut, types paragraphs and topic-only lines separately, and checks the resulting text before publishing.
+The tracked `.env` contains shared defaults. Put machine-specific settings in the git-ignored `.env.development`. A running Daemon has already loaded its configuration; restart the managed session at an appropriate point for changes to take effect.
 
-### Core Publishing
+| Variable | Default | Description |
+|---|---|---|
+| `BROWSER_PATH` | Auto-detect | Chrome / Edge / Chromium executable |
+| `BROWSER_DEBUG_PORT` | `40821` | Local CDP port |
+| `BROWSER_USER_DATA_DIR` | `~/.wjz_browser_data` | Browser profile directory; first creation of the default directory attempts to clone a system browser profile |
+| `BROWSER_HEADLESS` | `false` | Keep a visible window for initial QR login |
+| `BROWSER_PROTOCOL_TIMEOUT` | `60000` | CDP protocol timeout in milliseconds |
+| `DAEMON_PORT` | `40225` | Local Daemon HTTP port |
+| `DAEMON_TTL_MS` | `1800000` | Idle shutdown interval in milliseconds |
+| `OUTPUT_DIR` | `./douyin-output` | Screenshot and output directory |
+| `DOUYIN_URL` | `https://creator.douyin.com/` | Initial page |
+| `DOUYIN_WORKSPACE_TAB` | Unset | Optional marker for a dedicated task tab |
 
-| Tool | Description | Required | Optional |
-|------|-------------|----------|----------|
-| `douyin_publish_video` | Publish or schedule a video | `filePath` | `title`, `description`, `timeout`, `scheduleAt` |
-| `douyin_publish_imagetext` | Publish or schedule image-text | `filePaths` | `title`, `description`, `scheduleAt` |
+The Daemon manages browsers on demand. When reusing another tool's CDP session, confirm its actual port, browser identity, and availability; changing the port alone does not guarantee compatibility. Page changes, expired sessions, and platform checks may stop automation. Preserve evidence and handle the specific failure.
 
-### Scheduled publishing
+## Troubleshooting
 
-Pass `scheduleAt` to either publishing tool, for example `2026-10-31T20:00:00+08:00`. Replace this example with a date between two hours and fourteen days after execution. Use an explicit Shanghai offset (`+08:00`), whole minutes, and a `title` for verification.
+| Symptom | Action |
+|---|---|
+| MCP cannot find Node | Configure the absolute executable path returned by `command -v node` |
+| Title or description readback fails | Inspect editor content and focus; publishing stops until the mismatch is resolved |
+| Invalid scheduled time | Check the timezone, whole-minute format, and remaining scheduling window |
+| Post not visible in management | Check filters, pagination, and loading; do not immediately upload it again |
+| Daily submission quota reached | Preserve progress, resume after the quota resets, and revalidate the schedule |
+| Page structure changed | Inspect the actual page, update affected selectors, and run relevant tests |
 
-A scheduled post is submitted to the platform and becomes public automatically at that time; it is not a draft. Omitting `scheduleAt` keeps immediate publishing. Success requires a unique matching title, the requested time, and a pending/review status in content management. Inspect uncertain submissions before retrying.
-
-Images retain the order of `filePaths`; callers should sort filenames before passing the array. The current image-text title limit is 20 characters (30 for videos); check the actual page. Scheduled image-text publishing does not automatically select music.
-
-For staged JavaScript operations, use `ops.publishVideo(filePath, {title, description, draftOnly: true})` or `ops.publishImageText(filePaths, {title, description, prepareOnly: true})` to stop in the editor. Then use `setSchedule`, `submitScheduled`, and `verifyScheduled` from `src/schedule.js`. Do not combine preparation mode with `scheduleAt`.
-
-The web editor's temporary-save action was observed to use one browser cache slot. Another upload may replace it; editor state and local backups do not establish multiple independent cloud drafts.
-
-### Validation
+## Development and tests
 
 ```bash
 npm test
 ```
 
-Tests cover scheduling boundaries, invalid dates, pre-submit checks, verification near release time, duplicate records, uncertain submissions, and the MCP schema. They never upload or publish real content.
+Tests cover scheduling windows, invalid dates, simulated Mac/other-platform input shortcuts, paragraphs and topics, readback failures, zero-padded dates, card layouts, submission guards, duplicate records, uncertain results, and the MCP schema. They do not connect to real publishing pages. Live platform compatibility still requires verification during an authorized task.
 
-### Login & Status
-
-| Tool | Description | Optional |
-|------|-------------|----------|
-| `douyin_check_login` | Check login status and advance the login flow | `smsCode` |
-| `douyin_probe` | Probe page element states | — |
-| `douyin_screenshot` | Take a screenshot | — |
-
-### Page Operations
-
-| Tool | Description | Parameters |
-|------|-------------|------------|
-| `douyin_navigate_to` | Navigate to a Douyin URL | `url`, `timeout` |
-| `douyin_reload_page` | Reload the page | `timeout` |
-| `douyin_browser_info` | Get browser connection info | — |
-
-## Login Flow
-
-MCP does not support mid-call interaction, so login requires multiple calls to `douyin_check_login`:
-
-```
-Call 1 → phase: qrcode           → QR code screenshot saved, user scans
-Call 2 → phase: sms_verification → Auto-clicks "Receive SMS code"
-Call 3 → phase: sms_code_input   → Prompts for verification code
-Call 4 → phase: logged_in        → Pass smsCode to complete login
-```
-
-## Architecture
-
-```
+```text
 MCP Client → mcp-server.js → index.js → browser.js → Daemon
                                 ↓
-                          douyin-ops.js → operator.js → CDP → Chrome → douyin.com
+                          douyin-ops.js
+                          ├── editor.js
+                          ├── schedule.js
+                          └── operator.js → CDP → Browser → Douyin
 ```
 
-| Layer | File | Responsibility |
-|-------|------|----------------|
-| Protocol | `mcp-server.js` | MCP tool registration, stdio transport |
-| Entry | `index.js` | Exposes `createDouyinSession()` |
-| Business | `douyin-ops.js` | Douyin business orchestration (upload, fill, publish) |
-| Atomic | `operator.js` | Low-level CDP operations (locate/click/type) with human behavior simulation |
-| Connection | `browser.js` | Connects to Daemon to acquire browser instance |
-| Daemon | `daemon/` | Standalone process managing browser lifecycle |
+| File | Responsibility |
+|---|---|
+| `src/mcp-server.js` | MCP tools and stdio transport |
+| `src/index.js` | Session entry point |
+| `src/douyin-ops.js` | Login, upload, and publishing workflows |
+| `src/editor.js` | Title, paragraph, and topic entry with readback |
+| `src/schedule.js` | Time configuration, submission checks, and pending-post verification |
+| `src/operator.js` | Page location, clicking, and input primitives |
+| `src/browser.js`, `src/daemon/` | Browser connections and lifecycle |
 
-## Configuration
+## Origin and license
 
-All configuration is done via environment variables or `.env` files. A `.env` template is provided in the project root — you can edit it directly.
-
-**Priority order:** `process.env` > `.env.development` > `.env` > code defaults
-
-> `.env.development` is git-ignored, making it ideal for local/private settings (e.g. browser path).
-
-### Browser Settings
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BROWSER_PATH` | Auto-detect | Path to the browser executable (Chrome / Edge / Chromium). If unset, installed browsers are detected automatically by priority |
-| `BROWSER_DEBUG_PORT` | `40821` | CDP remote debugging port. Multiple skills (e.g. gemini-skill) sharing the same port will share the same browser instance |
-| `BROWSER_HEADLESS` | `false` | Headless mode. Keep `false` for first-time use to allow QR code scanning |
-| `BROWSER_USER_DATA_DIR` | `~/.wjz_browser_data` | Browser user data directory for persisting login sessions, cookies, etc. On first run, it auto-clones from the system's default browser directory |
-| `BROWSER_PROTOCOL_TIMEOUT` | `60000` | CDP protocol timeout (ms). Increase for long operations like video upload |
-
-### Daemon Settings
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DAEMON_PORT` | `40225` | Daemon HTTP service port. Shared with gemini-skill |
-| `DAEMON_TTL_MS` | `1800000` | Idle timeout (ms), default 30 minutes. After timeout, the browser is closed and the Daemon exits. It will auto-respawn on the next call |
-
-### Other Settings
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OUTPUT_DIR` | `./douyin-output` | Output directory for screenshots, QR codes, etc. |
-| `DOUYIN_URL` | `https://creator.douyin.com/` | Douyin Creator Platform homepage URL |
-| `DOUYIN_WORKSPACE_TAB` | Unset | Optional task marker for a dedicated managed browser tab, isolating automation from manual navigation |
-
-### Reusing OpenClaw's Browser Session
-
-[OpenClaw](https://github.com/)'s default CDP port is **18800**. If you want to reuse OpenClaw's existing browser session, set `BROWSER_DEBUG_PORT` to `18800`:
-
-```env
-BROWSER_DEBUG_PORT=18800
-```
-
-**However, please note**: OpenClaw's browser session **does not include the Stealth anti-detection plugin**, making it less resistant to bot detection compared to browser instances managed by this project. This project uses `puppeteer-extra-plugin-stealth` to provide comprehensive anti-detection measures (hiding the webdriver flag, simulating real browser fingerprints, etc.), which better avoids Douyin's automated detection.
-
-**Recommendation**: Unless you have specific needs, use the default port `40821` and let the project manage its own browser instance for the best anti-detection results.
-
-## Tech Stack
-
-- **puppeteer-core** + **puppeteer-extra-plugin-stealth**: CDP connection + anti-detection
-- **@modelcontextprotocol/sdk**: MCP protocol implementation
-- **Native Node.js HTTP**: Daemon micro-service
-
-This fork is based on [WJZ-P/douyin-upload-mcp-skill](https://github.com/WJZ-P/douyin-upload-mcp-skill) and retains its original license.
-
-## License
-
-[AGPL-3.0](LICENSE)
-
-## LINUX DO
+Original project: [WJZ-P/douyin-upload-mcp-skill](https://github.com/WJZ-P/douyin-upload-mcp-skill). This fork retains the upstream history and [AGPL-3.0](LICENSE) license.
 
 This project supports the [LINUX DO](https://linux.do) community.
