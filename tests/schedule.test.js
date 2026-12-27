@@ -47,6 +47,37 @@ test('management verification rejects duplicates, wrong times, published and mis
   }
 });
 
+test('management verification accepts zero-padded dates on both card layouts', async () => {
+  const time = '2027-01-02T08:10:00+08:00';
+  for (const layout of ['video-card-content-', 'creator-work-card-']) {
+    const page = managementPage([]);
+    page.$$eval = async (selector, fn, query) => fn(
+      selector.includes(layout) ? [{ innerText: `${title}\n2027年01月02日 08:10\n待发布` }] : [], query);
+    assert.equal((await verifyScheduled(page, { title, scheduleAt: time })).ok, true);
+  }
+});
+
+test('time replacement uses native selection before typing', async () => {
+  let focused = false;
+  let selected = false;
+  const input = {
+    value: '旧时间',
+    focus() { focused = true; },
+    select() { selected = true; },
+  };
+  const page = {
+    $: async () => ({}), waitForSelector: async () => {}, click: async () => {},
+    $eval: async (selector, fn) => fn(input),
+    keyboard: {
+      type: async value => { input.value = focused && selected ? value : input.value + value; },
+      press: async () => {},
+    },
+  };
+  const time = future();
+  assert.equal((await setSchedule(page, time)).ok, true);
+  assert.equal(input.value, time.slice(0, 16).replace('T', ' '));
+});
+
 test('read-back mismatch stops time configuration', async () => {
   const page = {
     $: async () => ({}), waitForSelector: async () => {}, click: async () => {},
@@ -76,7 +107,7 @@ function editorPage(time, overrides = {}, destination = '/content/manage') {
 
 test('never clicks publish with immediate mode, wrong title/time, or an unfinished upload', async () => {
   const time = future();
-  for (const state of [{ scheduled: false }, { title: '另一篇作品' }, { time: '错误时间' }, { text: '取消上传' }]) {
+  for (const state of [{ scheduled: false }, { title: '另一篇作品' }, { time: '错误时间' }, { text: '取消上传' }, { text: '上传失败' }]) {
     const fake = editorPage(time, state);
     await assert.rejects(submitScheduled(fake.page, { title, scheduleAt: time }));
     assert.equal(fake.clicks(), 0);

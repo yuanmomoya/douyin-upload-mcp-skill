@@ -5,3 +5,5 @@ douyin-output/
 test
 temp
 .local/
+.DS_Store
+/batches/

@@ -9,6 +9,7 @@ import { createOperator } from './operator.js';
 import { sleep } from './util.js';
 import config from './config.js';
 import { parseSchedule, setSchedule, submitScheduled } from './schedule.js';
+import { fillTitleInput, fillDescriptionInput } from './editor.js';
 import { existsSync } from 'node:fs';
 import { resolve as pathResolve, normalize as pathNormalize } from 'node:path';
 
@@ -421,17 +422,9 @@ export function createOps(page) {
         return { ok: false, error: 'title_input_not_found' };
       }
 
-      await op.click(SELECTORS.titleInput);
-      await sleep(200);
-
-      // Ctrl+A 全选清空，再输入新内容
-      await op.page.keyboard.down('Control');
-      await op.page.keyboard.press('a');
-      await op.page.keyboard.up('Control');
-      await op.type(title);
-
-      console.log(`[ops] 已填写标题: ${title}`);
-      return { ok: true };
+      const result = await fillTitleInput(op.page, loc.selector, title);
+      if (result.ok) console.log(`[ops] 已填写并核对标题: ${title}`);
+      return result;
     },
 
     /**
@@ -445,18 +438,9 @@ export function createOps(page) {
         return { ok: false, error: 'description_input_not_found' };
       }
 
-      // 点击聚焦 contenteditable 区域
-      await op.click(SELECTORS.descriptionInput);
-      await sleep(200);
-
-      // Ctrl+A 全选清空，再通过 CDP insertText 输入（slate 编辑器最稳的方式）
-      await op.page.keyboard.down('Control');
-      await op.page.keyboard.press('a');
-      await op.page.keyboard.up('Control');
-      await op.type(description);
-
-      console.log(`[ops] 已填写作品简介: ${description.slice(0, 30)}${description.length > 30 ? '...' : ''}`);
-      return { ok: true };
+      const result = await fillDescriptionInput(op.page, loc.selector, description);
+      if (result.ok) console.log('[ops] 已填写并核对作品简介');
+      return result;
     },
 
     /**

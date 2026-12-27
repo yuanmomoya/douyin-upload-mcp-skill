@@ -2,7 +2,7 @@ import { sleep } from './util.js';
 
 const TITLE_INPUT = 'input[placeholder*="作品标题"]';
 const TIME_INPUT = 'input[placeholder="日期和时间"]';
-const CARD_SELECTOR = '[class*="video-card-content-"]';
+const CARD_SELECTOR = '[class*="video-card-content-"],article[class*="creator-work-card-"]';
 const MIN_DELAY = 2 * 60 * 60 * 1000;
 const MAX_DELAY = 14 * 24 * 60 * 60 * 1000;
 
@@ -38,9 +38,7 @@ export async function setSchedule(page, scheduleAt) {
   }
   await page.waitForSelector(TIME_INPUT, { timeout: 10000 });
   await page.click(TIME_INPUT);
-  await page.keyboard.down('Control');
-  await page.keyboard.press('a');
-  await page.keyboard.up('Control');
+  await page.$eval(TIME_INPUT, el => { el.focus(); el.select(); });
   await page.keyboard.type(target.display);
   await page.keyboard.press('Enter');
   await page.click(TITLE_INPUT);
@@ -100,7 +98,7 @@ export async function verifyScheduled(page, { title, scheduleAt }) {
   { timeout: 15000 }, { selector: CARD_SELECTOR, title }).catch(() => {});
   const cards = await page.$$eval(CARD_SELECTOR, (elements, title) =>
     elements.filter(el => el.innerText.includes(title)).map(el => el.innerText), title);
-  if (cards.length !== 1 || !cards[0].includes(expected) || cards[0].includes('已发布') ||
+  if (cards.length !== 1 || !cards[0].replace(/(\d{4})年0?(\d{1,2})月0?(\d{1,2})日/g, (_, y, m, d) => `${Number(y)}年${Number(m)}月${Number(d)}日`).includes(expected) || cards[0].includes('已发布') ||
       !/审核中|定时发布|待发布/.test(cards[0])) {
     return { ok: false, status: 'schedule_unverified', title, scheduleAt, cards };
   }

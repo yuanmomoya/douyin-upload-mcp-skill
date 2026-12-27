@@ -83,6 +83,10 @@ node src/demo-imagetext.js
 
 ## MCP Tools
 
+For reusable batch planning, copywriting, duplicate checks, recovery, and final verification, see the [video upload workflow (Chinese)](docs/UPLOAD_WORKFLOW.md). The package provides single-post APIs; callers orchestrate batches and persist their progress. Keep local manifests, logs, and screenshots under the git-ignored `batches/` directory.
+
+Title entry uses native selection. Description entry clears the editor with the platform shortcut, types paragraphs and topic-only lines separately, and checks the resulting text before publishing.
+
 ### Core Publishing
 
 | Tool | Description | Required | Optional |
